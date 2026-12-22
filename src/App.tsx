@@ -124,21 +124,24 @@ function App() {
     }
   }, [])
   useEffect(() => {
-    if (!supabase) return
-    supabase
-      .from('roulette_videos')
-      .select('song_id, public_url, file_name')
-      .then(({ data, error }) => {
-        if (error) {
-          console.error('Unable to load roulette videos:', error.message)
-          return
-        }
-        if (!data) return
-        setSongs((items) => items.map((item) => {
-          const video = data.find((entry) => entry.song_id === item.id)
-          return video ? { ...item, videoUrl: video.public_url, videoName: video.file_name } : item
-        }))
-      })
+    const client = supabase
+    if (!client) return
+    const loadSharedSongs = async () => {
+      const [songsResult, videosResult] = await Promise.all([
+        client.from('roulette_songs').select('id, title, enabled, color, emoji').order('sort_order'),
+        client.from('roulette_videos').select('song_id, public_url, file_name'),
+      ])
+      if (songsResult.error) console.error('Unable to load shared roulette songs:', songsResult.error.message)
+      if (videosResult.error) console.error('Unable to load roulette videos:', videosResult.error.message)
+
+      const sharedSongs = songsResult.data?.length ? songsResult.data : null
+      const videos = videosResult.data ?? []
+      setSongs((items) => (sharedSongs ?? items).map((item) => {
+        const video = videos.find((entry) => entry.song_id === item.id)
+        return video ? { ...item, videoUrl: video.public_url, videoName: video.file_name } : item
+      }))
+    }
+    void loadSharedSongs()
   }, [])
   useEffect(() => {
     if (!supabase) return
@@ -756,6 +759,44 @@ function Admin({ songs, setSongs, submissions, setSubmissions, onClose }: {
       .select('*', { count: 'exact', head: true })
       .then(({ count }) => setVisitorCount(count ?? 0))
   }, [authorized])
+
+  useEffect(() => {
+    const client = supabase
+    if (!authorized || !client) return
+    const timer = window.setTimeout(() => {
+      const syncSongs = async () => {
+        const { data: existingSongs, error: existingError } = await client
+          .from('roulette_songs')
+          .select('id')
+        if (existingError) {
+          console.error('Unable to load shared songs for saving:', existingError.message)
+          return
+        }
+
+        const currentIds = new Set(songs.map((song) => song.id))
+        const removedIds = (existingSongs ?? [])
+          .map((song) => song.id)
+          .filter((id) => !currentIds.has(id))
+        if (removedIds.length) {
+          const { error } = await client.from('roulette_songs').delete().in('id', removedIds)
+          if (error) {
+            console.error('Unable to remove deleted shared songs:', error.message)
+            return
+          }
+        }
+
+        const rows = songs.map(({ id, title, enabled, color, emoji }, sort_order) => ({
+          id, title, enabled, color, emoji, sort_order,
+        }))
+        if (rows.length) {
+          const { error } = await client.from('roulette_songs').upsert(rows)
+          if (error) console.error('Unable to save shared roulette songs:', error.message)
+        }
+      }
+      void syncSongs()
+    }, 350)
+    return () => window.clearTimeout(timer)
+  }, [authorized, songs])
 
   const signIn = async () => {
     setLoginError('')
