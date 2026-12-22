@@ -128,7 +128,11 @@ function App() {
     supabase
       .from('roulette_videos')
       .select('song_id, public_url, file_name')
-      .then(({ data }) => {
+      .then(({ data, error }) => {
+        if (error) {
+          console.error('Unable to load roulette videos:', error.message)
+          return
+        }
         if (!data) return
         setSongs((items) => items.map((item) => {
           const video = data.find((entry) => entry.song_id === item.id)
